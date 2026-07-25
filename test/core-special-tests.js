@@ -65,12 +65,52 @@ export const runCoreSpecialTests = ({ runCoreTest, assert, setMarkdownImgAttrToP
     assert.strictEqual(out, expected)
   })
 
+  runCoreTest('keeps upstream script detection ahead of custom language fallback', () => {
+    const src = 'Paragraph.\n\n![猫](image.jpg)\n\nParagraph.'
+    const expected = 'Paragraph.\n\n図　猫\n\n![](image.jpg)\n\nParagraph.'
+    const out = setMarkdownImgAttrToPCaption(src, {
+      labelLang: 'fr',
+      autoLangDetection: true,
+      labelSet: {
+        fr: { label: 'Fig', joint: '.', space: ' ' },
+      },
+    })
+    assert.strictEqual(out, expected)
+  })
+
+  runCoreTest('uses p-captions preferred-language tie-break for generated labels', () => {
+    const src = 'Paragraph.\n\n![Caption](image.jpg)\n\nParagraph.'
+    const expected = 'Paragraph.\n\n図　Caption\n\n![](image.jpg)\n\nParagraph.'
+    const out = setMarkdownImgAttrToPCaption(src, {
+      labelLang: 'ja',
+      autoLangDetection: true,
+    })
+    assert.strictEqual(out, expected)
+  })
+
+  runCoreTest('uses p-captions sentence boundary for generated-label language', () => {
+    const src = 'Paragraph.\n\n![Caption. 猫](image.jpg)\n\nParagraph.'
+    const expected = 'Paragraph.\n\nFigure. Caption. 猫\n\n![](image.jpg)\n\nParagraph.'
+    const out = setMarkdownImgAttrToPCaption(src)
+    assert.strictEqual(out, expected)
+  })
+
   runCoreTest('ignores misspelled lable labelSet key', () => {
     const src = 'Paragraph.\n\n![Caption](image.jpg)\n\nParagraph.'
     const expected = 'Paragraph.\n\nFigure. Caption\n\n![](image.jpg)\n\nParagraph.'
     const out = setMarkdownImgAttrToPCaption(src, {
       autoLangDetection: false,
       labelSet: { lable: 'Fig' },
+    })
+    assert.strictEqual(out, expected)
+  })
+
+  runCoreTest('does not duplicate a shared label joint and space', () => {
+    const src = 'Paragraph.\n\n![Caption](image.jpg)\n\nParagraph.'
+    const expected = 'Paragraph.\n\nFig Caption\n\n![](image.jpg)\n\nParagraph.'
+    const out = setMarkdownImgAttrToPCaption(src, {
+      autoLangDetection: false,
+      labelSet: { label: 'Fig', joint: ' ', space: ' ' },
     })
     assert.strictEqual(out, expected)
   })

@@ -1,8 +1,7 @@
 import {
-  analyzeCaptionText,
-  buildLabelPrefix,
-  detectAutoLang,
-  normalizeCaptionText,
+  buildCaptionText,
+  getCaptionDetectionText,
+  getCaptionSourceText,
   normalizeCaptionRuntimeOption,
   resolveLabelConfig,
 } from './script/caption-common.js'
@@ -76,27 +75,6 @@ const parseDollarFenceOpen = (line) => {
   return { fenceLength: count }
 }
 
-const isDollarFenceClose = (line, minLength) => {
-  let n = 0
-  while (n < line.length) {
-    const ch = line[n]
-    if (ch !== ' ' && ch !== '\t') break
-    n++
-  }
-  let markerCount = 0
-  while (n < line.length && line[n] === '$') {
-    markerCount++
-    n++
-  }
-  if (markerCount < minLength) return false
-  while (n < line.length) {
-    const ch = line[n]
-    if (ch !== ' ' && ch !== '\t') return false
-    n++
-  }
-  return true
-}
-
 const parseImageHrefAndTitle = (rawValue) => {
   if (typeof rawValue !== 'string') return null
   let hrefPart = rawValue
@@ -141,21 +119,6 @@ const parseImageLine = (line) => {
   }
 }
 
-const getCaptionText = (imgLine, opt) => {
-  if (opt.imgTitleCaption) {
-    return imgLine.title || ''
-  }
-  return imgLine.alt || ''
-}
-
-const getCaptionTextForDetection = (imgLine, opt) => {
-  const captionText = normalizeCaptionText(getCaptionText(imgLine, opt))
-  if (captionText) {
-    return captionText
-  }
-  return normalizeCaptionText(imgLine.alt || '')
-}
-
 const setMarkdownImgAttrToPCaption = (markdown, option) => {
   if (typeof markdown !== 'string') {
     throw new TypeError('setMarkdownImgAttrToPCaption: markdown must be a string')
@@ -165,7 +128,7 @@ const setMarkdownImgAttrToPCaption = (markdown, option) => {
   if (markdown.indexOf('![') === -1 || markdown.indexOf('](') === -1) return markdown
 
   const lines = markdown.split(/\r\n|\n/)
-  const blankLines = []
+  const blankLines = new Array(lines.length)
   for (let n = 0; n < lines.length; n++) {
     blankLines[n] = blankLineReg.test(lines[n])
   }
@@ -179,7 +142,6 @@ const setMarkdownImgAttrToPCaption = (markdown, option) => {
   }
 
   let labelMeta = null
-  let autoLangChecked = !opt.autoLangDetection
   let changed = false
 
   for (let n = 0; n < lines.length; n++) {
@@ -192,7 +154,7 @@ const setMarkdownImgAttrToPCaption = (markdown, option) => {
       continue
     }
     if (activeDollarFenceLength > 0) {
-      if (isDollarFenceClose(line, activeDollarFenceLength)) {
+      if (isFenceClose(line, '$', activeDollarFenceLength)) {
         activeDollarFenceLength = 0
       }
       continue
@@ -218,18 +180,11 @@ const setMarkdownImgAttrToPCaption = (markdown, option) => {
     const imgLine = parseImageLine(line)
     if (!imgLine) continue
 
-    if (!autoLangChecked) {
-      const rawText = getCaptionTextForDetection(imgLine, opt)
-      if (rawText) {
-        const detected = detectAutoLang(rawText, opt.labelLang)
-        if (detected) {
-          opt.labelLang = detected
-        }
-      }
-      autoLangChecked = true
-    }
     if (!labelMeta) {
-      labelMeta = resolveLabelConfig(opt)
+      const rawText = opt.autoLangDetection
+        ? getCaptionDetectionText(imgLine.alt, imgLine.title, opt)
+        : ''
+      labelMeta = resolveLabelConfig(opt, rawText)
     }
     const nextLine = modLine(imgLine, br, opt, labelMeta)
     if (nextLine !== line) {
@@ -252,37 +207,18 @@ const setMarkdownImgAttrToPCaption = (markdown, option) => {
   }
   return output.join('')
 }
-  
-const modLine = (imgLine, br, opt, labelMeta) => {
-  const { captionText, hasLabel } = analyzeCaptionText(getCaptionText(imgLine, opt))
 
-  let output = imgLine.indent
-  if (hasLabel) {
-    if (opt.imgAltCaption) {
-      output += captionText
-    } else if (opt.imgTitleCaption) {
-      output += captionText
-    }
-    output += br + br + imgLine.indent + '!['
-    if (opt.imgTitleCaption) output += imgLine.alt
-    output += ']'
-  } else {
-    const hasCaption = captionText !== ''
-    const labelPrefix = buildLabelPrefix(labelMeta, hasCaption)
-    if (opt.imgAltCaption) {
-      if (hasCaption) {
-        output += labelPrefix + captionText + br + br + imgLine.indent + '![]'
-      } else {
-        output += labelPrefix + br + br + imgLine.indent + '![]'
-      }
-    } else if (opt.imgTitleCaption) {
-      if (hasCaption) {
-        output += labelPrefix + captionText + br + br + imgLine.indent + '![' + imgLine.alt + ']'
-      } else {
-        output += labelPrefix + br + br + imgLine.indent + '![' + imgLine.alt + ']'
-      }
-    }
-  }
+const modLine = (imgLine, br, opt, labelMeta) => {
+  const outputCaption = buildCaptionText(
+    getCaptionSourceText(imgLine.alt, imgLine.title, opt),
+    labelMeta,
+  )
+  const retainedAlt = opt.imgTitleCaption ? imgLine.alt : ''
+  let output = imgLine.indent +
+    outputCaption +
+    br + br +
+    imgLine.indent +
+    '![' + retainedAlt + ']'
   output += '(' + imgLine.href + ')' + imgLine.attrs
   return output
 }

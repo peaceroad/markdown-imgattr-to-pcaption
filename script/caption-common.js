@@ -5,13 +5,6 @@ import {
 } from 'p7d-markdown-it-p-captions'
 
 export const whitespaceOnlyReg = /^[\s\u3000]+$/
-const unicodeLetterReg = (() => {
-  try {
-    return new RegExp('\\p{L}', 'u')
-  } catch {
-    return null
-  }
-})()
 
 const FALLBACK_LABEL_CONFIG = Object.freeze({
   label: 'Figure',
@@ -20,10 +13,11 @@ const FALLBACK_LABEL_CONFIG = Object.freeze({
 })
 const DEFAULT_MARK_REG_STATE = getMarkRegStateForLanguages()
 const ENGLISH_MARK_REG_STATE = getMarkRegStateForLanguages(['en'])
-const DEFAULT_GENERATED_LABEL_DEFAULTS_BY_LANG = DEFAULT_MARK_REG_STATE.generatedLabelDefaultsByLang || Object.create(null)
 const ENGLISH_GENERATED_LABEL_DEFAULTS = getGeneratedLabelDefaults('img', '', ENGLISH_MARK_REG_STATE)
-const DEFAULT_LABEL_CONFIG_CACHE_MAX = 32
-const defaultLabelConfigCache = new Map()
+const IMAGE_CAPTION_ANALYZE_OPTIONS = Object.freeze({
+  markRegState: DEFAULT_MARK_REG_STATE,
+  preferredMark: 'img',
+})
 
 export const CAPTION_RUNTIME_OPTION_DEFAULTS = Object.freeze({
   imgAltCaption: true,
@@ -38,6 +32,17 @@ export const normalizeCaptionText = (value) => {
   return value.trim()
 }
 
+export const getCaptionSourceText = (alt, title, opt) => {
+  if (opt.imgTitleCaption) return title || ''
+  if (opt.imgAltCaption) return alt || ''
+  return ''
+}
+
+export const getCaptionDetectionText = (alt, title, opt) => {
+  const captionText = normalizeCaptionText(getCaptionSourceText(alt, title, opt))
+  return captionText || normalizeCaptionText(alt)
+}
+
 export const analyzeCaptionText = (value) => {
   const captionText = normalizeCaptionText(value)
   if (!captionText) {
@@ -46,10 +51,7 @@ export const analyzeCaptionText = (value) => {
       hasLabel: false,
     }
   }
-  const captionAnalysis = analyzeCaptionStart(captionText, {
-    markRegState: DEFAULT_MARK_REG_STATE,
-    preferredMark: 'img',
-  })
+  const captionAnalysis = analyzeCaptionStart(captionText, IMAGE_CAPTION_ANALYZE_OPTIONS)
 
   return {
     captionText,
@@ -59,11 +61,7 @@ export const analyzeCaptionText = (value) => {
 
 export const normalizeCaptionRuntimeOption = (option, defaults = CAPTION_RUNTIME_OPTION_DEFAULTS) => {
   const opt = {
-    imgAltCaption: true,
-    imgTitleCaption: false,
-    labelLang: 'en',
-    autoLangDetection: true,
-    labelSet: null,
+    ...CAPTION_RUNTIME_OPTION_DEFAULTS,
     ...defaults,
   }
   if (!option || typeof option !== 'object') {
@@ -91,68 +89,6 @@ export const normalizeCaptionRuntimeOption = (option, defaults = CAPTION_RUNTIME
   }
   if (opt.imgTitleCaption) opt.imgAltCaption = false
   return opt
-}
-
-const isAsciiLetterCode = (code) => (
-  (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
-)
-
-const isJapaneseCodePoint = (code) => {
-  return (
-    (code >= 0x3040 && code <= 0x30ff) ||
-    (code >= 0x31f0 && code <= 0x31ff) ||
-    (code >= 0x4e00 && code <= 0x9fff) ||
-    (code >= 0xff66 && code <= 0xff9f)
-  )
-}
-
-const detectSimpleAutoLang = (value, currentLabelLang = '') => {
-  let hasAsciiLetter = false
-  for (const ch of value) {
-    const code = ch.codePointAt(0)
-    if (code === undefined) continue
-    if (isJapaneseCodePoint(code)) return 'ja'
-    if (code <= 0x7f) {
-      if (isAsciiLetterCode(code)) {
-        hasAsciiLetter = true
-      }
-      continue
-    }
-    if (unicodeLetterReg) {
-      if (unicodeLetterReg.test(ch)) return null
-    } else if (ch.toLowerCase() !== ch.toUpperCase()) {
-      return null
-    }
-  }
-  if (!hasAsciiLetter) return null
-  if (
-    typeof currentLabelLang === 'string' &&
-    currentLabelLang &&
-    currentLabelLang !== 'en' &&
-    currentLabelLang !== 'ja'
-  ) {
-    return currentLabelLang
-  }
-  return 'en'
-}
-
-export const detectAutoLang = (value, currentLabelLang = '') => {
-  const detected = detectSimpleAutoLang(value, currentLabelLang)
-  if (detected) return detected
-  const preferredLanguages = (typeof currentLabelLang === 'string' && currentLabelLang)
-    ? [currentLabelLang]
-    : null
-  const defaults = getGeneratedLabelDefaults('img', value, DEFAULT_MARK_REG_STATE, preferredLanguages)
-  if (!defaults) return null
-  const langs = DEFAULT_MARK_REG_STATE.languages
-  for (let i = 0; i < langs.length; i++) {
-    const lang = langs[i]
-    const generatedDefaults = DEFAULT_GENERATED_LABEL_DEFAULTS_BY_LANG[lang]
-    if (generatedDefaults && generatedDefaults.img === defaults) {
-      return lang
-    }
-  }
-  return null
 }
 
 const normalizeLabelConfig = (value) => {
@@ -195,41 +131,82 @@ const cloneLabelConfig = (value) => ({
   space: value.space,
 })
 
-const getCachedGeneratedLabelDefaults = (labelLang) => {
-  if (typeof labelLang !== 'string' || !labelLang) return null
-  const cached = defaultLabelConfigCache.get(labelLang)
-  if (cached !== undefined) {
-    return cached
+const findGeneratedLabelLanguage = (markRegState, defaults) => {
+  if (!markRegState || !defaults) return ''
+  const generatedDefaultsByLang = markRegState.generatedLabelDefaultsByLang
+  if (!generatedDefaultsByLang) return ''
+  for (const lang of markRegState.languages) {
+    const generatedDefaults = generatedDefaultsByLang[lang]
+    const candidate = generatedDefaults && generatedDefaults.img
+    if (
+      candidate === defaults ||
+      (
+        candidate &&
+        candidate.label === defaults.label &&
+        candidate.joint === defaults.joint &&
+        candidate.space === defaults.space
+      )
+    ) {
+      return lang
+    }
   }
+  return ''
+}
+
+const resolveGeneratedLabelConfig = (opt, captionText) => {
+  const preferredLanguages = opt.labelLang ? [opt.labelLang] : null
+  let markRegState = DEFAULT_MARK_REG_STATE
+  let text = normalizeCaptionText(captionText)
+  if (!opt.autoLangDetection) {
+    const requestedState = getMarkRegStateForLanguages(preferredLanguages || [])
+    if (requestedState.languages.length > 0) {
+      markRegState = requestedState
+    }
+    text = ''
+  }
+
   const defaults = getGeneratedLabelDefaults(
     'img',
-    '',
-    getMarkRegStateForLanguages([labelLang]),
+    text,
+    markRegState,
+    opt.autoLangDetection ? preferredLanguages : null,
   )
-  if (defaultLabelConfigCache.size >= DEFAULT_LABEL_CONFIG_CACHE_MAX) {
-    defaultLabelConfigCache.delete(defaultLabelConfigCache.keys().next().value)
+
+  return {
+    config: defaults || ENGLISH_GENERATED_LABEL_DEFAULTS || FALLBACK_LABEL_CONFIG,
+    markRegState: defaults ? markRegState : ENGLISH_MARK_REG_STATE,
   }
-  defaultLabelConfigCache.set(labelLang, defaults || null)
-  return defaults || null
 }
 
-const getDefaultLabelConfig = (labelLang) => {
-  const langDefaults = getCachedGeneratedLabelDefaults(labelLang)
-  if (langDefaults) return cloneLabelConfig(langDefaults)
-  if (ENGLISH_GENERATED_LABEL_DEFAULTS) return cloneLabelConfig(ENGLISH_GENERATED_LABEL_DEFAULTS)
-  return cloneLabelConfig(FALLBACK_LABEL_CONFIG)
-}
+export const resolveLabelConfig = (opt, captionText = '') => {
+  const resolved = resolveGeneratedLabelConfig(opt, captionText)
+  if (!opt.labelSet || typeof opt.labelSet !== 'object') {
+    return resolved.config
+  }
 
-export const resolveLabelConfig = (opt) => {
-  const config = getDefaultLabelConfig(opt.labelLang)
   let mapConfig = null
-  let singleConfig = null
-  if (opt.labelSet && typeof opt.labelSet === 'object') {
-    singleConfig = normalizeLabelConfig(opt.labelSet)
-    if (!singleConfig) {
+  const singleConfig = normalizeLabelConfig(opt.labelSet)
+  if (!singleConfig) {
+    const resolvedLanguage = findGeneratedLabelLanguage(
+      resolved.markRegState,
+      resolved.config,
+    )
+    const mapLanguage = opt.autoLangDetection
+      ? resolvedLanguage
+      : opt.labelLang
+    mapConfig = normalizeLabelConfig(opt.labelSet[mapLanguage])
+    const ambiguousFallbackLanguage = resolved.markRegState.languages[0] || ''
+    if (
+      !mapConfig &&
+      mapLanguage !== opt.labelLang &&
+      mapLanguage === ambiguousFallbackLanguage
+    ) {
       mapConfig = normalizeLabelConfig(opt.labelSet[opt.labelLang])
     }
   }
+  if (!mapConfig && !singleConfig) return resolved.config
+
+  const config = cloneLabelConfig(resolved.config)
   applyLabelConfig(config, mapConfig)
   applyLabelConfig(config, singleConfig)
 
@@ -254,12 +231,14 @@ export const buildLabelPrefix = (labelConfig, hasCaption) => {
     }
   }
 
-  if (hasCaption && space) {
-    if (!prefix.endsWith(space)) {
-      if (!(space === labelJoint && prefix.endsWith(labelJoint))) {
-        prefix += space
-      }
-    }
+  if (hasCaption && space && !prefix.endsWith(space)) {
+    prefix += space
   }
   return prefix
+}
+
+export const buildCaptionText = (value, labelConfig) => {
+  const { captionText, hasLabel } = analyzeCaptionText(value)
+  if (hasLabel) return captionText
+  return buildLabelPrefix(labelConfig, captionText !== '') + captionText
 }

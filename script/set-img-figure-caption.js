@@ -1,20 +1,15 @@
 import {
-  analyzeCaptionText,
-  buildLabelPrefix,
-  detectAutoLang,
+  buildCaptionText,
+  getCaptionDetectionText,
+  getCaptionSourceText,
   normalizeCaptionRuntimeOption,
-  normalizeCaptionText,
   resolveLabelConfig,
   whitespaceOnlyReg,
 } from './caption-common.js'
 
 const activeObserverByDocument = new WeakMap()
-const sourceValueByImage = new WeakMap()
-const sourcePresenceByImage = new WeakMap()
+const sourceStateByImage = new WeakMap()
 const restoreStateByImage = new WeakMap()
-let ownAttributeMutationByImage = new WeakMap()
-const NO_OWN_MUTATION = Symbol('no-own-mutation')
-let ownAttributeMutationCleanupTimer = null
 
 const disconnectObserverState = (state) => {
   if (!state) return
@@ -49,6 +44,7 @@ const normalizeObserveAttributes = (value) => {
     if (attrName === 'title') {
       hasTitle = true
     }
+    if (hasAlt && hasTitle) break
   }
   const attrs = []
   if (hasAlt) attrs.push('alt')
@@ -110,7 +106,7 @@ const isElementNode = (node) => node && node.nodeType === 1
 const isImageNode = (node) => isElementNode(node) && node.tagName === 'IMG'
 
 const isWhitespaceTextNode = (node) => (
-  node && node.nodeType === 3 && whitespaceOnlyReg.test(node.textContent || '')
+  node && node.nodeType === 3 && isBlank(node.textContent || '')
 )
 
 const hasOnlyImageContent = (img) => {
@@ -194,44 +190,29 @@ const getAttrInfo = (element, name) => {
   }
 }
 
-const getStoredSourceEntry = (element, name) => {
-  const sourceState = sourceValueByImage.get(element)
-  if (!sourceState || !Object.prototype.hasOwnProperty.call(sourceState, name)) {
-    return {
-      hasValue: false,
-      present: false,
-      value: '',
-    }
+const rememberSourceValue = (sourceState, name, value, present = undefined) => {
+  const nextValue = value == null ? '' : String(value)
+  const nextPresent = typeof present === 'boolean' ? present : nextValue !== ''
+  const entry = sourceState && sourceState[name]
+  if (entry && entry.value === nextValue && entry.present === nextPresent) return sourceState
+  if (entry) {
+    entry.value = nextValue
+    entry.present = nextPresent
+    return sourceState
   }
-  const value = sourceState[name] == null ? '' : sourceState[name]
-  const sourcePresence = sourcePresenceByImage.get(element)
-  const present = sourcePresence && Object.prototype.hasOwnProperty.call(sourcePresence, name)
-    ? sourcePresence[name]
-    : value !== ''
-  return {
-    hasValue: true,
-    present,
-    value,
+  const nextState = sourceState || {}
+  nextState[name] = {
+    value: nextValue,
+    present: nextPresent,
   }
-}
-
-const getStoredSourceValue = (element, name) => {
-  const sourceState = sourceValueByImage.get(element)
-  if (!sourceState || !Object.prototype.hasOwnProperty.call(sourceState, name)) return ''
-  return sourceState[name] == null ? '' : sourceState[name]
+  return nextState
 }
 
 const setStoredSourceValue = (element, name, value, present = undefined) => {
   if (!element) return
-  const nextValue = value == null ? '' : String(value)
-  const nextPresent = typeof present === 'boolean' ? present : nextValue !== ''
-  const sourceState = sourceValueByImage.get(element) || {}
-  const sourcePresence = sourcePresenceByImage.get(element) || {}
-  if (sourceState[name] === nextValue && sourcePresence[name] === nextPresent) return
-  sourceState[name] = nextValue
-  sourcePresence[name] = nextPresent
-  sourceValueByImage.set(element, sourceState)
-  sourcePresenceByImage.set(element, sourcePresence)
+  const sourceState = sourceStateByImage.get(element)
+  const nextState = rememberSourceValue(sourceState, name, value, present)
+  if (nextState !== sourceState) sourceStateByImage.set(element, nextState)
 }
 
 const setAttrIfChanged = (element, name, value, preserveEmptyPresence = false) => {
@@ -239,7 +220,7 @@ const setAttrIfChanged = (element, name, value, preserveEmptyPresence = false) =
   const currentRaw = element.getAttribute(name)
   const current = currentRaw == null ? '' : currentRaw
   const nextValue = value == null ? '' : String(value)
-  if (current === nextValue && (!preserveEmptyPresence || currentRaw != null || nextValue !== '')) return false
+  if (current === nextValue && (!preserveEmptyPresence || currentRaw != null)) return false
   element.setAttribute(name, nextValue)
   return true
 }
@@ -247,35 +228,6 @@ const setAttrIfChanged = (element, name, value, preserveEmptyPresence = false) =
 const syncSourceAttr = (element, name) => {
   const attr = getAttrInfo(element, name)
   setStoredSourceValue(element, name, attr.value, attr.present)
-}
-
-const markOwnAttributeMutation = (element, name, expectedValue) => {
-  if (!element) return
-  const state = ownAttributeMutationByImage.get(element) || {}
-  state[name] = expectedValue
-  ownAttributeMutationByImage.set(element, state)
-  if (ownAttributeMutationCleanupTimer === null) {
-    ownAttributeMutationCleanupTimer = setTimeout(() => {
-      ownAttributeMutationByImage = new WeakMap()
-      ownAttributeMutationCleanupTimer = null
-    }, 0)
-  }
-}
-
-const consumeOwnAttributeMutation = (element, name) => {
-  const state = ownAttributeMutationByImage.get(element)
-  if (!state || !Object.prototype.hasOwnProperty.call(state, name)) {
-    return NO_OWN_MUTATION
-  }
-  const expectedValue = state[name]
-  delete state[name]
-  if (!Object.prototype.hasOwnProperty.call(state, 'alt') &&
-      !Object.prototype.hasOwnProperty.call(state, 'title')) {
-    ownAttributeMutationByImage.delete(element)
-  } else {
-    ownAttributeMutationByImage.set(element, state)
-  }
-  return expectedValue
 }
 
 const removeAttr = (element, name) => {
@@ -376,118 +328,108 @@ const applyMetaOptions = (targetOpt, meta, overrideFlags) => {
   setFlag('imgTitleCaption', overrideFlags.imgTitleCaption)
 }
 
-const getCaptionTextFromValues = (alt, title, opt) => {
-  if (opt.imgTitleCaption) {
-    return title
-  }
-  if (opt.imgAltCaption) {
-    return alt
-  }
-  return ''
-}
-
 const getSourceValues = (img) => {
   const rawAltValue = img.getAttribute('alt')
   const rawTitleValue = img.getAttribute('title')
   const rawAlt = rawAltValue == null ? '' : rawAltValue
   const rawTitle = rawTitleValue == null ? '' : rawTitleValue
+  const sourceState = sourceStateByImage.get(img)
+  const storedAlt = sourceState && sourceState.alt
+  const storedTitle = sourceState && sourceState.title
+  const restoreState = restoreStateByImage.get(img)
+  let altCleared = Boolean(restoreState && restoreState.altCleared)
+  let titleRemoved = Boolean(restoreState && restoreState.titleRemoved)
+  if (altCleared && rawAlt !== '') {
+    restoreState.altCleared = false
+    altCleared = false
+  }
+  if (titleRemoved && rawTitle !== '') {
+    restoreState.titleRemoved = false
+    titleRemoved = false
+  }
   return {
-    rawAlt,
-    rawTitle,
-    rawAltPresent: rawAltValue != null,
-    rawTitlePresent: rawTitleValue != null,
-    alt: rawAlt || getStoredSourceValue(img, 'alt'),
-    title: rawTitle || getStoredSourceValue(img, 'title'),
+    alt: altCleared && storedAlt ? storedAlt.value : rawAlt,
+    title: titleRemoved && storedTitle ? storedTitle.value : rawTitle,
+    altPresent: altCleared && storedAlt ? storedAlt.present : rawAltValue != null,
+    titlePresent: titleRemoved && storedTitle ? storedTitle.present : rawTitleValue != null,
   }
 }
 
-const getCaptionTextForDetection = (img, opt) => {
-  const { alt, title } = getSourceValues(img)
-  const captionText = normalizeCaptionText(getCaptionTextFromValues(
-    alt,
-    title,
-    opt,
-  ))
-  if (captionText) {
-    return captionText
-  }
-  return normalizeCaptionText(alt)
+const rememberSourceValues = (img, values) => {
+  const currentState = sourceStateByImage.get(img)
+  let nextState = rememberSourceValue(
+    currentState,
+    'alt',
+    values.alt,
+    values.altPresent,
+  )
+  nextState = rememberSourceValue(
+    nextState,
+    'title',
+    values.title,
+    values.titlePresent,
+  )
+  if (nextState !== currentState) sourceStateByImage.set(img, nextState)
 }
 
-const resolveRuntimeOptionsWithCache = (opt, detectionState, firstImage) => {
-  const runtimeOpt = { ...opt }
-  if (runtimeOpt.imgTitleCaption) runtimeOpt.imgAltCaption = false
-
-  if (runtimeOpt.autoLangDetection) {
-    const detectionMode = runtimeOpt.imgTitleCaption ? 'title' : 'alt'
+const resolveLabelMetaWithCache = (opt, detectionState, firstImage) => {
+  if (opt.autoLangDetection) {
+    const detectionMode = opt.imgTitleCaption ? 'title' : 'alt'
     const firstImageChanged = detectionState.firstImage !== firstImage
-    if (detectionState.mode !== detectionMode || firstImageChanged) {
+    if (
+      detectionState.mode !== detectionMode ||
+      firstImageChanged ||
+      !detectionState.labelMeta
+    ) {
       detectionState.mode = detectionMode
-      detectionState.checked = false
-      detectionState.detected = null
       detectionState.firstImage = firstImage || null
-    }
-
-    if (!detectionState.checked && firstImage) {
-      const rawText = getCaptionTextForDetection(firstImage, runtimeOpt)
-      if (rawText) {
-        const detected = detectAutoLang(rawText, runtimeOpt.labelLang)
-        if (detected) {
-          detectionState.detected = detected
-        }
+      let rawText = ''
+      if (firstImage) {
+        const { alt, title } = getSourceValues(firstImage)
+        rawText = getCaptionDetectionText(alt, title, opt)
       }
-      detectionState.checked = true
+      detectionState.labelMeta = resolveLabelConfig(opt, rawText)
     }
-
-    if (detectionState.detected) {
-      runtimeOpt.labelLang = detectionState.detected
-    }
-  } else if (detectionState.mode !== 'off') {
+  } else if (detectionState.mode !== 'off' || !detectionState.labelMeta) {
     detectionState.mode = 'off'
-    detectionState.checked = false
-    detectionState.detected = null
     detectionState.firstImage = null
+    detectionState.labelMeta = resolveLabelConfig(opt)
   }
 
-  runtimeOpt.labelMeta = resolveLabelConfig(runtimeOpt)
-  return runtimeOpt
+  return detectionState.labelMeta
 }
 
-const buildCaptionResult = (img, opt) => {
-  const { rawAlt, rawTitle, rawAltPresent, rawTitlePresent, alt, title } = getSourceValues(img)
-  const { captionText, hasLabel } = analyzeCaptionText(getCaptionTextFromValues(alt, title, opt))
-  const outputCaption = hasLabel
-    ? captionText
-    : buildLabelPrefix(opt.labelMeta, captionText !== '') + captionText
+const buildCaptionResult = (sourceValues, opt, labelMeta) => {
+  const { alt, title } = sourceValues
+  const captionText = buildCaptionText(
+    getCaptionSourceText(alt, title, opt),
+    labelMeta,
+  )
 
   return {
-    captionText: outputCaption,
+    captionText,
     nextAlt: opt.imgAltCaption ? '' : alt,
+    clearAlt: opt.imgAltCaption,
     clearTitle: opt.imgTitleCaption,
-    sourceAlt: rawAlt,
-    sourceAltPresent: rawAltPresent,
-    sourceTitle: rawTitle,
-    sourceTitlePresent: rawTitlePresent,
   }
 }
 
-const applyImageAttributes = (img, captionResult) => {
-  if (!img || !captionResult) return
-  const currentSourceAlt = getStoredSourceEntry(img, 'alt')
-  const currentSourceTitle = getStoredSourceEntry(img, 'title')
-  if (captionResult.sourceAlt !== '' || !currentSourceAlt.hasValue || currentSourceAlt.value === '') {
-    setStoredSourceValue(img, 'alt', captionResult.sourceAlt, captionResult.sourceAltPresent)
-  }
-  if (captionResult.sourceTitle !== '' || !currentSourceTitle.hasValue || currentSourceTitle.value === '') {
-    setStoredSourceValue(img, 'title', captionResult.sourceTitle, captionResult.sourceTitlePresent)
-  }
-  if (setAttrIfChanged(img, 'alt', captionResult.nextAlt)) {
-    markOwnAttributeMutation(img, 'alt', captionResult.nextAlt == null ? '' : String(captionResult.nextAlt))
+const applyImageAttributes = (img, captionResult, restoreState) => {
+  const altChanged = setAttrIfChanged(img, 'alt', captionResult.nextAlt)
+  if (restoreState) {
+    if (captionResult.clearAlt && altChanged) {
+      restoreState.altCleared = true
+    } else if (!captionResult.clearAlt) {
+      restoreState.altCleared = false
+    }
   }
   if (captionResult.clearTitle) {
     if (removeAttr(img, 'title')) {
-      markOwnAttributeMutation(img, 'title', img.getAttribute('title'))
+      if (restoreState) restoreState.titleRemoved = true
     }
+  } else if (restoreState && restoreState.titleRemoved) {
+    restoreAttribute(img, 'title')
+    restoreState.titleRemoved = false
   }
 }
 
@@ -497,13 +439,9 @@ const ensureRestoreState = (img) => {
 
   const figure = typeof img.closest === 'function' ? img.closest('figure') : null
   const figcaption = figure ? findDirectFigcaption(figure) : null
-  const alt = getAttrInfo(img, 'alt')
-  const title = getAttrInfo(img, 'title')
   state = {
-    originalAlt: alt.value,
-    originalAltPresent: alt.present,
-    originalTitle: title.value,
-    originalTitlePresent: title.present,
+    altCleared: false,
+    titleRemoved: false,
     createdFigure: false,
     hadFigcaption: Boolean(figcaption),
     originalFigcaption: figcaption || null,
@@ -513,29 +451,23 @@ const ensureRestoreState = (img) => {
   return state
 }
 
-const restoreAttribute = (img, name, present, value) => {
-  const storedSource = getStoredSourceEntry(img, name)
-  const restorePresent = storedSource.hasValue ? storedSource.present : present
-  const restoreValue = storedSource.hasValue ? storedSource.value : value
-  if (restorePresent) {
-    if (setAttrIfChanged(img, name, restoreValue, true)) {
-      markOwnAttributeMutation(img, name, restoreValue == null ? '' : String(restoreValue))
-    }
-    setStoredSourceValue(img, name, restoreValue, true)
+const restoreAttribute = (img, name) => {
+  const sourceState = sourceStateByImage.get(img)
+  const storedSource = sourceState && sourceState[name]
+  if (!storedSource) return
+  if (storedSource.present) {
+    setAttrIfChanged(img, name, storedSource.value, true)
     return
   }
-  if (removeAttr(img, name)) {
-    markOwnAttributeMutation(img, name, img.getAttribute(name))
-  }
-  setStoredSourceValue(img, name, '', false)
+  removeAttr(img, name)
 }
 
 const restoreImageState = (img) => {
   const state = restoreStateByImage.get(img)
   if (!state) return false
 
-  restoreAttribute(img, 'alt', state.originalAltPresent, state.originalAlt)
-  restoreAttribute(img, 'title', state.originalTitlePresent, state.originalTitle)
+  restoreAttribute(img, 'alt')
+  restoreAttribute(img, 'title')
 
   const figure = typeof img.closest === 'function' ? img.closest('figure') : null
   if (figure) {
@@ -570,6 +502,7 @@ const restoreImageState = (img) => {
   }
 
   restoreStateByImage.delete(img)
+  sourceStateByImage.delete(img)
   return true
 }
 
@@ -583,8 +516,7 @@ const restoreProcessedImages = (images) => {
   return restored
 }
 
-const updateFigure = (img, captionText, opt) => {
-  const state = restoreStateByImage.get(img)
+const updateFigure = (img, captionText, opt, state) => {
   const figure = img.closest('figure')
   if (figure) {
     const figcaption = findDirectFigcaption(figure)
@@ -617,12 +549,14 @@ const updateFigure = (img, captionText, opt) => {
   }
 }
 
-const processImages = (images, opt) => {
+const processImages = (images, opt, labelMeta) => {
   for (const img of images) {
-    ensureRestoreState(img)
-    const captionResult = buildCaptionResult(img, opt)
-    applyImageAttributes(img, captionResult)
-    updateFigure(img, captionResult.captionText, opt)
+    const sourceValues = getSourceValues(img)
+    const captionResult = buildCaptionResult(sourceValues, opt, labelMeta)
+    rememberSourceValues(img, sourceValues)
+    const restoreState = ensureRestoreState(img)
+    applyImageAttributes(img, captionResult, restoreState)
+    updateFigure(img, captionResult.captionText, opt, restoreState)
   }
   return images
 }
@@ -649,9 +583,8 @@ export default async function setImgFigureCaption(option = {}) {
   }
   const autoLangDetectionState = {
     mode: '',
-    checked: false,
-    detected: null,
     firstImage: null,
+    labelMeta: null,
   }
   const metaFrontmatterCache = {
     hasValue: false,
@@ -679,8 +612,8 @@ export default async function setImgFigureCaption(option = {}) {
     const firstImage = currentOpt.autoLangDetection
       ? resolveFirstImageForDetection(currentOpt.scope, autoLangDetectionState)
       : null
-    const runtimeOpt = resolveRuntimeOptionsWithCache(currentOpt, autoLangDetectionState, firstImage)
-    return processImages(images, runtimeOpt)
+    const labelMeta = resolveLabelMetaWithCache(currentOpt, autoLangDetectionState, firstImage)
+    return processImages(images, currentOpt, labelMeta)
   }
 
   const activeObserverState = activeObserverByDocument.get(document)
@@ -714,16 +647,14 @@ export default async function setImgFigureCaption(option = {}) {
   let scheduled = false
   let scheduleTimeoutId = null
   let scheduleAnimationFrameId = null
-  let running = false
-  let pending = false
   let pendingAll = false
+  let observerState = null
   const pendingImages = new Set()
 
   const resetAutoLangDetectionState = () => {
     autoLangDetectionState.mode = ''
-    autoLangDetectionState.checked = false
-    autoLangDetectionState.detected = null
     autoLangDetectionState.firstImage = null
+    autoLangDetectionState.labelMeta = null
   }
 
   const clearScheduledProcess = () => {
@@ -767,19 +698,18 @@ export default async function setImgFigureCaption(option = {}) {
   }
 
   const runProcessLoop = () => {
-    if (running) {
-      pending = true
-      return
-    }
-    running = true
-    do {
-      pending = false
-      const targets = pendingAll ? null : Array.from(pendingImages)
-      pendingAll = false
-      pendingImages.clear()
+    if (activeObserverByDocument.get(document) !== observerState) return
+    const targets = pendingAll ? null : Array.from(pendingImages)
+    pendingAll = false
+    pendingImages.clear()
+    observer.disconnect()
+    try {
       runProcess(targets)
-    } while (pending)
-    running = false
+    } finally {
+      if (activeObserverByDocument.get(document) === observerState) {
+        observer.observe(root, observeConfig)
+      }
+    }
   }
 
   const isMetaNode = (node) => {
@@ -861,10 +791,10 @@ export default async function setImgFigureCaption(option = {}) {
           if (!isScopedImage(target, opt.scope)) {
             continue
           }
-          const expectedOwnValue = consumeOwnAttributeMutation(target, attrName)
-          const currentValue = target.getAttribute(attrName)
-          if (expectedOwnValue !== NO_OWN_MUTATION && currentValue === expectedOwnValue) {
-            continue
+          const restoreState = restoreStateByImage.get(target)
+          if (restoreState) {
+            if (attrName === 'alt') restoreState.altCleared = false
+            if (attrName === 'title') restoreState.titleRemoved = false
           }
           syncSourceAttr(target, attrName)
           const firstImage = opt.autoLangDetection
@@ -937,11 +867,9 @@ export default async function setImgFigureCaption(option = {}) {
     observeConfig.attributeFilter = attributeFilter
   }
   const processedImages = runProcess()
-  for (const img of processedImages) {
-    ownAttributeMutationByImage.delete(img)
-  }
   observer.observe(root, observeConfig)
-  activeObserverByDocument.set(document, { observer, cancelPending: clearScheduledProcess })
+  observerState = { observer, cancelPending: clearScheduledProcess }
+  activeObserverByDocument.set(document, observerState)
 
   return processedImages
 }

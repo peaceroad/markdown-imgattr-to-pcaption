@@ -54,13 +54,11 @@ Paragraph.
   - Use image `title` as caption source.
   - When enabled, `imgAltCaption` is disabled.
 - `labelLang` (`string`, default: `en`)
-  - Default label language (`en`/`ja` out of the box).
+  - Preferred generated-label language (`en`/`ja` out of the box).
 - `autoLangDetection` (`boolean`, default: `true`)
-  - Detect language from the first eligible image caption.
-  - `ja` if Japanese characters exist.
-  - `en` if ASCII letters exist and `labelLang` is still the default `en`/`ja` family.
-  - Preserves explicit non-`en`/`ja` `labelLang` on ASCII-only text.
-  - Otherwise falls back to the current upstream label-default priority.
+  - Resolves generated-label metadata from the first eligible image caption through `p-captions`.
+  - Uses `labelLang` as the preferred-language tie-break when the caption text is ambiguous.
+  - Uses the upstream sentence-boundary and Japanese-text rules rather than a separate local detector.
 - `labelSet` (`object|null`, default: `null`)
   - Override generated `label` / `joint` / `space`.
   - Supports single config or per-language map.
@@ -87,13 +85,21 @@ setMarkdownImgAttrToPCaption(markdown, {
 })
 ```
 
+### p-captions 0.25 label resolution
+
+Generated-label language selection now follows `p-captions` directly. Compared
+with earlier releases, `labelLang` is a preferred-language tie-break rather than
+an ASCII/Japanese override, and Japanese text after an upstream sentence
+boundary does not change the generated label language. This can intentionally
+change output when `autoLangDetection: true`.
+
 ### Conversion rules
 
 - Converts only single-line image syntax surrounded by blank lines.
 - Skips fenced code blocks (backtick fences and tilde fences).
 - Skips display math fence blocks using `$` markers (`$$ ... $$`, `$$$$ ... $$$$`, etc.).
 - Uses `p7d-markdown-it-p-captions` label patterns for label detection.
-- `autoLangDetection` runs once on the first eligible image.
+- `autoLangDetection` resolves upstream generated-label metadata once from the first eligible image.
 
 ## Browser DOM helper (`script/set-img-figure-caption.js`)
 
@@ -117,6 +123,10 @@ await setImgFigureCaption({
 - Processes all `img` elements by default (`scope: 'all'`).
 - In `observe` mode, keeps one observer per document.
 - Uses internal source cache for stable reprocessing without extra DOM attributes.
+- Pauses observation during helper-driven updates so its own attribute and tree mutations do not schedule redundant passes.
+- Discards stale scheduled observer work after observation is disabled or replaced.
+- Restores the cached source attribute when switching between `alt` and `title` caption modes.
+- Discards helper source state after captions are disabled and restored, so a later enable starts from the current DOM.
 - Re-detects language when first-image context changes.
 - `observe` supports tuning by attribute/meta/child-list granularity and optional quiet-period debounce.
 - If caption modes are later disabled, restores helper-managed captions and source attributes where possible.
@@ -150,7 +160,7 @@ Scope:
 
 - `scope` (`'all'|'standalone'|'figure-only'`, default: `'all'`)
   - `all`: process every `img`.
-  - `standalone`: process only standalone images (no significant siblings) and images already inside `figure`.
+  - `standalone`: process only standalone images (no significant siblings; empty/whitespace text and comments are ignored) and images already inside `figure`.
   - `figure-only`: process only images already inside `figure`.
 
 Boolean-only option rule:
@@ -174,3 +184,8 @@ Boolean-only option rule:
 If you use markdown-it figure/caption flows, see:
 
 - `@peaceroad/markdown-it-figure-with-p-caption`
+
+This package does not depend on that figure plugin. Its responsibility remains
+limited to generating p-captions-compatible Markdown captions from image
+attributes; chapter/appendix scope analysis and automatic numbering belong to
+the figure/numbering integrations.

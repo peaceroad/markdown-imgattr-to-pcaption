@@ -4,6 +4,7 @@ export const runDomTests = async ({
   withMutationObserver,
   assert,
   setImgFigureCaption,
+  setMarkdownImgAttrToPCaption,
 }) => {
   const findDirectFigcaption = (figure) => {
     for (const child of figure.childNodes) {
@@ -13,6 +14,80 @@ export const runDomTests = async ({
     }
     return null
   }
+
+  await runDomTest('matches markdown output across caption option flows', async () => {
+    const cases = [
+      {
+        alt: 'Caption',
+        title: 'Title',
+        option: {},
+      },
+      {
+        alt: 'ALT text',
+        title: 'Title caption',
+        option: { imgTitleCaption: true },
+      },
+      {
+        alt: '猫',
+        title: '',
+        option: { autoLangDetection: true },
+      },
+      {
+        alt: 'Caption',
+        title: '',
+        option: { autoLangDetection: true, labelLang: 'ja' },
+      },
+      {
+        alt: 'Caption',
+        title: '',
+        option: { autoLangDetection: false, labelLang: 'ja' },
+      },
+      {
+        alt: 'Caption',
+        title: '',
+        option: {
+          autoLangDetection: false,
+          labelSet: { label: 'Fig', joint: ':', space: ' ' },
+        },
+      },
+      {
+        alt: 'Caption',
+        title: '',
+        option: {
+          autoLangDetection: false,
+          labelLang: 'fr',
+          labelSet: {
+            fr: { label: 'Fig', joint: '.', space: ' ' },
+          },
+        },
+      },
+      {
+        alt: 'Figure A-1. Caption',
+        title: '',
+        option: {},
+      },
+    ]
+
+    for (const testCase of cases) {
+      await withDocument(async (doc) => {
+        const img = doc.createElement('img')
+        img.setAttribute('alt', testCase.alt)
+        if (testCase.title) img.setAttribute('title', testCase.title)
+        doc.body.appendChild(img)
+
+        await setImgFigureCaption(testCase.option)
+
+        const markdownTitle = testCase.title
+          ? ` "${testCase.title}"`
+          : ''
+        const markdown = `![${testCase.alt}](image.jpg${markdownTitle})`
+        const transformed = setMarkdownImgAttrToPCaption(markdown, testCase.option)
+        const expectedCaption = transformed.slice(0, transformed.indexOf('\n\n'))
+        const figcaption = img.closest('figure').querySelector('figcaption')
+        assert.strictEqual(figcaption.textContent, expectedCaption)
+      })
+    }
+  })
 
   await runDomTest('wraps image and caption', async () => {
     await withDocument(async (doc) => {
@@ -54,6 +129,32 @@ export const runDomTests = async ({
     })
   })
 
+  await runDomTest('preserves p-captions compound and alphanumeric image labels', async () => {
+    await withDocument(async (doc) => {
+      const captions = [
+        'Figure 1.2. Compound number',
+        'Figure A-1. Alphanumeric number',
+        '図A-1　英数字番号',
+      ]
+      const images = []
+      for (const captionText of captions) {
+        const img = doc.createElement('img')
+        img.setAttribute('alt', captionText)
+        doc.body.appendChild(img)
+        images.push(img)
+      }
+
+      await setImgFigureCaption({ imgAltCaption: true })
+
+      for (let index = 0; index < images.length; index++) {
+        const img = images[index]
+        const figcaption = img.closest('figure').querySelector('figcaption')
+        assert.strictEqual(figcaption.textContent, captions[index])
+        assert.strictEqual(img.getAttribute('alt'), '')
+      }
+    })
+  })
+
   await runDomTest('keeps label-only caption when blank', async () => {
     await withDocument(async (doc) => {
       const figure = doc.createElement('figure')
@@ -89,6 +190,73 @@ export const runDomTests = async ({
       assert.strictEqual(figcaption.textContent, 'Figure. A title caption')
       assert.strictEqual(img.getAttribute('alt'), 'ALT text')
       assert.strictEqual(img.getAttribute('title'), null)
+    })
+  })
+
+  await runDomTest('switching from title to alt mode restores the source title', async () => {
+    await withDocument(async (doc) => {
+      const img = doc.createElement('img')
+      img.setAttribute('alt', 'ALT caption')
+      img.setAttribute('title', 'Title caption')
+      doc.body.appendChild(img)
+
+      await setImgFigureCaption({ imgTitleCaption: true })
+      assert.strictEqual(img.getAttribute('alt'), 'ALT caption')
+      assert.strictEqual(img.getAttribute('title'), null)
+      assert.strictEqual(
+        img.closest('figure').querySelector('figcaption').textContent,
+        'Figure. Title caption',
+      )
+
+      await setImgFigureCaption({ imgAltCaption: true, imgTitleCaption: false })
+      assert.strictEqual(img.getAttribute('alt'), '')
+      assert.strictEqual(img.getAttribute('title'), 'Title caption')
+      assert.strictEqual(
+        img.closest('figure').querySelector('figcaption').textContent,
+        'Figure. ALT caption',
+      )
+
+      await setImgFigureCaption({ imgTitleCaption: true })
+      assert.strictEqual(img.getAttribute('alt'), 'ALT caption')
+      assert.strictEqual(img.getAttribute('title'), null)
+      assert.strictEqual(
+        img.closest('figure').querySelector('figcaption').textContent,
+        'Figure. Title caption',
+      )
+    })
+  })
+
+  await runDomTest('mode switching respects empty edits on unowned source attributes', async () => {
+    await withDocument(async (doc) => {
+      const altModeImage = doc.createElement('img')
+      altModeImage.setAttribute('alt', 'ALT caption')
+      altModeImage.setAttribute('title', 'Title caption')
+      doc.body.appendChild(altModeImage)
+
+      await setImgFigureCaption({ imgAltCaption: true })
+      altModeImage.setAttribute('title', '')
+      await setImgFigureCaption({ imgTitleCaption: true })
+
+      assert.strictEqual(
+        altModeImage.closest('figure').querySelector('figcaption').textContent,
+        'Figure.',
+      )
+      assert.strictEqual(altModeImage.getAttribute('alt'), 'ALT caption')
+
+      const titleModeImage = doc.createElement('img')
+      titleModeImage.setAttribute('alt', 'Second ALT')
+      titleModeImage.setAttribute('title', 'Second title')
+      doc.body.appendChild(titleModeImage)
+
+      await setImgFigureCaption({ imgTitleCaption: true })
+      titleModeImage.setAttribute('alt', '')
+      await setImgFigureCaption({ imgAltCaption: true })
+
+      assert.strictEqual(
+        titleModeImage.closest('figure').querySelector('figcaption').textContent,
+        'Figure.',
+      )
+      assert.strictEqual(titleModeImage.getAttribute('title'), 'Second title')
     })
   })
 
@@ -174,6 +342,23 @@ export const runDomTests = async ({
       assert.strictEqual(img.closest('figure'), null)
       assert.strictEqual(doc.body.querySelector('figure'), null)
       assert.strictEqual(img.getAttribute('alt'), 'Caption')
+    })
+  })
+
+  await runDomTest('re-enabling captions starts from the restored DOM source', async () => {
+    await withDocument(async (doc) => {
+      const img = doc.createElement('img')
+      img.setAttribute('alt', 'Old caption')
+      doc.body.appendChild(img)
+
+      await setImgFigureCaption({ imgAltCaption: true })
+      await setImgFigureCaption({ imgAltCaption: false, imgTitleCaption: false })
+
+      img.setAttribute('alt', '')
+      await setImgFigureCaption({ imgAltCaption: true })
+
+      const figcaption = img.closest('figure').querySelector('figcaption')
+      assert.strictEqual(figcaption.textContent, 'Figure.')
     })
   })
 
@@ -319,6 +504,26 @@ export const runDomTests = async ({
       const inlineFigure = inlineContainer.querySelector('figure')
       assert.strictEqual(inlineFigure, null)
       assert.strictEqual(inlineImg.getAttribute('alt'), 'Inline')
+    })
+  })
+
+  await runDomTest('scope standalone ignores empty text nodes', async () => {
+    await withDocument(async (doc) => {
+      const container = doc.createElement('p')
+      const img = doc.createElement('img')
+      img.setAttribute('alt', 'Standalone')
+      container.appendChild({ nodeType: 3, textContent: '', parentNode: null })
+      container.appendChild(img)
+      doc.body.appendChild(container)
+
+      await setImgFigureCaption({ imgAltCaption: true, scope: 'standalone' })
+
+      const figure = container.querySelector('figure')
+      assert.ok(figure, 'empty text should not make an image inline-like')
+      assert.strictEqual(
+        figure.querySelector('figcaption').textContent,
+        'Figure. Standalone',
+      )
     })
   })
 
@@ -499,6 +704,23 @@ export const runDomTests = async ({
     })
   })
 
+  await runDomTest('uses p-captions preferred-language tie-break in DOM helper', async () => {
+    await withDocument(async (doc) => {
+      const img = doc.createElement('img')
+      img.setAttribute('alt', 'Caption')
+      doc.body.appendChild(img)
+
+      await setImgFigureCaption({
+        imgAltCaption: true,
+        autoLangDetection: true,
+        labelLang: 'ja',
+      })
+
+      const figcaption = img.closest('figure').querySelector('figcaption')
+      assert.strictEqual(figcaption.textContent, '図　Caption')
+    })
+  })
+
   await runDomTest('observe mode does not miss external alt updates right after init', async () => {
     await withMutationObserver(async (ObserverClass) => {
       await withDocument(async (doc) => {
@@ -509,6 +731,8 @@ export const runDomTests = async ({
         await setImgFigureCaption({ imgAltCaption: true, observe: true })
 
         const observer = ObserverClass.instances[0]
+        assert.strictEqual(observer.observeCallCount, 1)
+        assert.strictEqual(observer.disconnectCallCount, 0)
         img.setAttribute('alt', 'External')
         observer.trigger([
           {
@@ -520,6 +744,9 @@ export const runDomTests = async ({
 
         const figcaption = img.closest('figure').querySelector('figcaption')
         assert.strictEqual(figcaption.textContent, 'Figure. External')
+        assert.strictEqual(observer.disconnectCallCount, 1)
+        assert.strictEqual(observer.observeCallCount, 2)
+        assert.strictEqual(observer.disconnected, false)
       })
     })
   })
@@ -859,6 +1086,64 @@ export const runDomTests = async ({
     })
   })
 
+  await runDomTest('stale animation-frame work cannot reprocess after observe is disabled', async () => {
+    await withMutationObserver(async (ObserverClass) => {
+      await withDocument(async (doc) => {
+        const hadCancelAnimationFrame = Object.prototype.hasOwnProperty.call(
+          global,
+          'cancelAnimationFrame',
+        )
+        const previousCancelAnimationFrame = global.cancelAnimationFrame
+        let scheduledFrame = null
+        global.requestAnimationFrame = (callback) => {
+          scheduledFrame = callback
+          return 1
+        }
+        delete global.cancelAnimationFrame
+
+        try {
+          const img = doc.createElement('img')
+          img.setAttribute('alt', 'Initial')
+          doc.body.appendChild(img)
+
+          await setImgFigureCaption({
+            imgAltCaption: true,
+            observe: true,
+          })
+
+          const observer = ObserverClass.instances[0]
+          img.setAttribute('alt', 'Pending')
+          observer.trigger([
+            {
+              type: 'attributes',
+              target: img,
+              attributeName: 'alt',
+            },
+          ])
+          assert.strictEqual(typeof scheduledFrame, 'function')
+
+          await setImgFigureCaption({
+            imgAltCaption: false,
+            imgTitleCaption: false,
+            observe: false,
+          })
+          assert.strictEqual(img.closest('figure'), null)
+          assert.strictEqual(img.getAttribute('alt'), 'Pending')
+
+          scheduledFrame()
+          assert.strictEqual(img.closest('figure'), null)
+          assert.strictEqual(img.getAttribute('alt'), 'Pending')
+        } finally {
+          if (hadCancelAnimationFrame) {
+            global.cancelAnimationFrame = previousCancelAnimationFrame
+          } else {
+            delete global.cancelAnimationFrame
+          }
+        }
+      })
+    })
+  })
+
   await runDomTest('observe mode clears pending debounce timer when observer is replaced', async () => {
     await withMutationObserver(async (ObserverClass) => {
       await withDocument(async (doc) => {
@@ -997,6 +1282,52 @@ export const runDomTests = async ({
         assert.ok(figure, 'figure should be created after meta content update')
         const figcaption = figure.querySelector('figcaption')
         assert.strictEqual(figcaption.textContent, 'Figure. Caption')
+      })
+    })
+  })
+
+  await runDomTest('observe mode restores title when meta switches to alt captions', async () => {
+    await withMutationObserver(async (ObserverClass) => {
+      await withDocument(async (doc) => {
+        const meta = doc.createElement('meta')
+        meta.setAttribute('name', 'markdown-frontmatter')
+        meta.setAttribute('content', JSON.stringify({
+          imgAltCaption: false,
+          imgTitleCaption: true,
+        }))
+        doc.body.appendChild(meta)
+
+        const img = doc.createElement('img')
+        img.setAttribute('alt', 'ALT caption')
+        img.setAttribute('title', 'Title caption')
+        doc.body.appendChild(img)
+
+        await setImgFigureCaption({ readMeta: true, observe: true })
+        assert.strictEqual(img.getAttribute('title'), null)
+        assert.strictEqual(
+          img.closest('figure').querySelector('figcaption').textContent,
+          'Figure. Title caption',
+        )
+
+        const observer = ObserverClass.instances[0]
+        meta.setAttribute('content', JSON.stringify({
+          imgAltCaption: true,
+          imgTitleCaption: false,
+        }))
+        observer.trigger([
+          {
+            type: 'attributes',
+            target: meta,
+            attributeName: 'content',
+          },
+        ])
+
+        assert.strictEqual(img.getAttribute('alt'), '')
+        assert.strictEqual(img.getAttribute('title'), 'Title caption')
+        assert.strictEqual(
+          img.closest('figure').querySelector('figcaption').textContent,
+          'Figure. ALT caption',
+        )
       })
     })
   })

@@ -143,16 +143,21 @@ class TestMutationObserver {
     this.disconnected = false
     this.observeTarget = null
     this.observeOptions = null
+    this.observeCallCount = 0
+    this.disconnectCallCount = 0
     TestMutationObserver.instances.push(this)
   }
 
   observe(target, options) {
     this.observeTarget = target
     this.observeOptions = options || null
+    this.disconnected = false
+    this.observeCallCount++
   }
 
   disconnect() {
     this.disconnected = true
+    this.disconnectCallCount++
   }
 
   trigger(mutations) {
@@ -344,6 +349,7 @@ await runDomTests({
   withMutationObserver,
   assert,
   setImgFigureCaption,
+  setMarkdownImgAttrToPCaption,
 })
 
 if (hasFailure) {
