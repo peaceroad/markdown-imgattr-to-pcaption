@@ -122,7 +122,7 @@ Keep these aligned between `index.js` and DOM helper:
 
 ## Compatibility notes
 
-- This project depends on `p7d-markdown-it-p-captions@^0.25.0`.
+- This project depends on `p7d-markdown-it-p-captions@^0.26.0`.
 - `script/caption-common.js` is the single place that talks to upstream helper APIs (`analyzeCaptionStart`, `getGeneratedLabelDefaults`, `getMarkRegStateForLanguages`).
 - `script/caption-common.js` reuses the cached upstream mark-registry states and clones generated defaults only before applying `labelSet` overrides.
 - Do not add a second local per-language cache; `p-captions` already owns that cache.

@@ -30,6 +30,6 @@
   },
   "homepage": "https://github.com/peaceroad/markdown-imgattr-to-pcaption#readme",
   "dependencies": {
-    "p7d-markdown-it-p-captions": "^0.25.0"
+    "p7d-markdown-it-p-captions": "^0.26.0"
   }
 }

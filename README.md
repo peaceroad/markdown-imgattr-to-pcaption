@@ -85,13 +85,13 @@ setMarkdownImgAttrToPCaption(markdown, {
 })
 ```
 
-### p-captions 0.25 label resolution
+### p-captions 0.26 compatibility
 
-Generated-label language selection now follows `p-captions` directly. Compared
-with earlier releases, `labelLang` is a preferred-language tie-break rather than
-an ASCII/Japanese override, and Japanese text after an upstream sentence
-boundary does not change the generated label language. This can intentionally
-change output when `autoLangDetection: true`.
+`p-captions` 0.26.0 keeps the public caption-analysis and generated-label APIs
+used by this package compatible with 0.25. Generated-label language selection
+continues to follow `p-captions` directly: `labelLang` is a preferred-language
+tie-break rather than an ASCII/Japanese override, and Japanese text after an
+upstream sentence boundary does not change the generated label language.
 
 ### Conversion rules
 

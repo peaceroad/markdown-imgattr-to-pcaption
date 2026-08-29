@@ -25,8 +25,8 @@ const productionSource = [
   path.join('script', 'set-img-figure-caption.js'),
 ].map(file => fs.readFileSync(path.join(rootDir, file), 'utf8')).join('\n')
 
-assert.match(dependencyPackageJson.version, /^0\.25\./)
-assert.strictEqual(packageJson.dependencies['p7d-markdown-it-p-captions'], '^0.25.0')
+assert.match(dependencyPackageJson.version, /^0\.26\./)
+assert.strictEqual(packageJson.dependencies['p7d-markdown-it-p-captions'], '^0.26.0')
 assert.strictEqual(
   packageJson.dependencies['@peaceroad/markdown-it-figure-with-p-caption'],
   undefined,
@@ -234,4 +234,4 @@ assert.strictEqual(isCaptionLabelForMark('Figure', 'img', markRegState), true)
 assert.strictEqual(isCaptionLabelForMark('図', 'img', markRegState), true)
 assert.strictEqual(isCaptionLabelForMark('Table', 'img', markRegState), false)
 
-console.log('Passed p7d-markdown-it-p-captions 0.25.0 integration tests.')
+console.log(`Passed p7d-markdown-it-p-captions ${dependencyPackageJson.version} integration tests.`)
