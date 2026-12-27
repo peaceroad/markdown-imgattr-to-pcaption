@@ -26,7 +26,8 @@ const productionSource = [
 ].map(file => fs.readFileSync(path.join(rootDir, file), 'utf8')).join('\n')
 
 assert.match(dependencyPackageJson.version, /^0\.26\./)
-assert.strictEqual(packageJson.dependencies['p7d-markdown-it-p-captions'], '^0.26.0')
+assert.strictEqual(packageJson.dependencies['p7d-markdown-it-p-captions'], '^0.26.1')
+assert.strictEqual(packageJson.devDependencies['@peaceroad/markdown-it-figure-with-p-caption'], '^0.24.1')
 assert.strictEqual(
   packageJson.dependencies['@peaceroad/markdown-it-figure-with-p-caption'],
   undefined,

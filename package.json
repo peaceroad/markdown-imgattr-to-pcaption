@@ -1,6 +1,6 @@
 {
   "name": "@peaceroad/markdown-imgattr-to-pcaption",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Change img alt attribute to figure caption paragraph for p7d-markdown-it-p-captions.",
   "main": "index.js",
   "type": "module",
@@ -17,7 +17,7 @@
   "scripts": {
     "test": "npm run test:core && npm run test:integration",
     "test:core": "node test/test.js",
-    "test:integration": "node test/dependency-integration-tests.js"
+    "test:integration": "node test/dependency-integration-tests.js && node test/test-attrs.js"
   },
   "repository": {
     "type": "git",
@@ -29,7 +29,13 @@
     "url": "https://github.com/peaceroad/markdown-imgattr-to-pcaption/issues"
   },
   "homepage": "https://github.com/peaceroad/markdown-imgattr-to-pcaption#readme",
+  "devDependencies": {
+    "@peaceroad/markdown-it-attrs": "5.0.1-p7d.2",
+    "@peaceroad/markdown-it-figure-with-p-caption": "^0.24.1",
+    "markdown-it": "^15.2.2",
+    "markdown-it-attrs": "^5.0.1"
+  },
   "dependencies": {
-    "p7d-markdown-it-p-captions": "^0.26.0"
+    "p7d-markdown-it-p-captions": "^0.26.1"
   }
 }

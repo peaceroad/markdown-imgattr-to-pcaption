@@ -87,11 +87,10 @@ setMarkdownImgAttrToPCaption(markdown, {
 
 ### p-captions 0.26 compatibility
 
-`p-captions` 0.26.0 keeps the public caption-analysis and generated-label APIs
-used by this package compatible with 0.25. Generated-label language selection
-continues to follow `p-captions` directly: `labelLang` is a preferred-language
-tie-break rather than an ASCII/Japanese override, and Japanese text after an
-upstream sentence boundary does not change the generated label language.
+This package uses the public caption-analysis and generated-label APIs
+from `p7d-markdown-it-p-captions` 0.26.1 or later in the 0.26 series.
+`labelLang` breaks ties when the language is ambiguous. Japanese text after
+the first sentence boundary does not change the generated label language.
 
 ### Conversion rules
 
@@ -125,7 +124,10 @@ await setImgFigureCaption({
 - Uses internal source cache for stable reprocessing without extra DOM attributes.
 - Pauses observation during helper-driven updates so its own attribute and tree mutations do not schedule redundant passes.
 - Discards stale scheduled observer work after observation is disabled or replaced.
-- Restores the cached source attribute when switching between `alt` and `title` caption modes.
+- When you switch caption sources or disable captions, the helper restores only
+  attributes it cleared or removed. Edits to the other attribute are preserved.
+  Enable `observe` to detect edits that leave an attribute in its hidden state,
+  such as explicitly setting an already cleared `alt` to an empty string.
 - Discards helper source state after captions are disabled and restored, so a later enable starts from the current DOM.
 - Re-detects language when first-image context changes.
 - `observe` supports tuning by attribute/meta/child-list granularity and optional quiet-period debounce.
@@ -173,6 +175,12 @@ Boolean-only option rule:
 
 - Only single-line inline image syntax is supported.
   - Supported forms include `![alt](url "title")` and `![alt](url (title))`.
+- An attached image group and a spaced paragraph group, as in
+  `![Map](a.png){#photo} {.wide}`, stay on the image line. Register either
+  `markdown-it-attrs` or `@peaceroad/markdown-it-attrs` in the renderer to
+  interpret them. The converter leaves linked images and image groups alone.
+- A recognized single-line image caption immediately before or after the image,
+  separated by a blank line, prevents a second conversion.
 - Multi-line image link syntax is out of scope.
 - Complex `alt` text patterns that rely on raw `](` are out of scope.
 - Indented code blocks (4 spaces or tab) are out of scope.
@@ -185,7 +193,6 @@ If you use markdown-it figure/caption flows, see:
 
 - `@peaceroad/markdown-it-figure-with-p-caption`
 
-This package does not depend on that figure plugin. Its responsibility remains
-limited to generating p-captions-compatible Markdown captions from image
-attributes; chapter/appendix scope analysis and automatic numbering belong to
-the figure/numbering integrations.
+This converter uses the figure plugin only in development tests. It generates
+Markdown caption paragraphs from image attributes. The figure and numbering
+plugins handle chapter and appendix scopes and automatic numbering.

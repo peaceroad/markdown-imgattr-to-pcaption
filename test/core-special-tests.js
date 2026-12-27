@@ -8,6 +8,33 @@ export const runCoreSpecialTests = ({ runCoreTest, assert, setMarkdownImgAttrToP
     assert.ok(!out.includes('\n\n'))
   })
 
+  runCoreTest('preserves mixed endings across math, code and repeated image conversion', () => {
+    for (const marker of ['~~~', '```', '$$']) {
+      const open = marker + (marker === '$$' ? ' \t' : 'md')
+      const block = [open, '', '![Keep](a)', '', marker + ' text', '', '![Keep](b)', '', marker + marker[0]].join('\r\n')
+      const input = block + '\n\n![A](a){#a}  \r\n\n![B](b)\n'
+      const expected = block + '\n\nFigure. A\r\n\r\n![](a){#a}  \r\n\nFigure. B\r\n\r\n![](b)\n'
+      assert.strictEqual(setMarkdownImgAttrToPCaption(input), expected)
+      assert.strictEqual(setMarkdownImgAttrToPCaption(expected), expected)
+    }
+  })
+
+  runCoreTest('checks a long title separator once and retains ambiguous image lines', () => {
+    const gap = ' \t'.repeat(8192)
+    const convert = src => setMarkdownImgAttrToPCaption(src, { imgTitleCaption: true })
+    for (const title of ['"Text"', "'Text'", '(Text)']) {
+      const src = '![A](a(b)' + gap + title + '){#pic}'
+      const expected = 'Figure. Text\n\n![A](a(b)){#pic}'
+      assert.strictEqual(convert(src), expected)
+      assert.strictEqual(convert(expected), expected)
+    }
+    for (const value of ['x' + gap + '"open', 'x' + gap + "'open", 'x' + gap + '(extra))', gap + '"no href"']) {
+      const src = '![A](' + value + ')'
+      assert.strictEqual(convert(src), src)
+    }
+    assert.strictEqual(convert('![A](<a b>  "Text")'), 'Figure. Text\n\n![A](<a b>)')
+  })
+
   runCoreTest('ignores non-boolean imgTitleCaption option', () => {
     const src = 'Paragraph.\n\n![ALT text](image.jpg "Title text")\n\nParagraph.'
     const expected = 'Paragraph.\n\nFigure. ALT text\n\n![](image.jpg)\n\nParagraph.'

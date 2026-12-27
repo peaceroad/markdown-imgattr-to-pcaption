@@ -345,6 +345,51 @@ export const runDomTests = async ({
     })
   })
 
+  await runDomTest('disabling preserves external edits to both image attributes', async () => {
+    for (const imgTitleCaption of [true, false]) {
+      await withDocument(async (doc) => {
+        const img = doc.createElement('img')
+        img.setAttribute('alt', 'Old alt')
+        img.setAttribute('title', 'Old title')
+        doc.body.appendChild(img)
+        const enable = () => setImgFigureCaption({ imgTitleCaption })
+        const disable = () => setImgFigureCaption({ imgAltCaption: false, imgTitleCaption: false })
+
+        await enable()
+        const visible = imgTitleCaption ? 'alt' : 'title'
+        img.setAttribute(visible, 'External')
+        await disable()
+        assert.strictEqual(img.getAttribute(visible), 'External')
+        assert.strictEqual(img.getAttribute(imgTitleCaption ? 'title' : 'alt'), imgTitleCaption ? 'Old title' : 'Old alt')
+
+        await enable()
+        img.removeAttribute('alt')
+        img.setAttribute('title', '')
+        await disable()
+        assert.strictEqual(img.getAttribute('alt'), null)
+        assert.strictEqual(img.getAttribute('title'), '')
+      })
+    }
+  })
+
+  await runDomTest('standalone detection reuses the collected images and their source attributes', async () => {
+    await withDocument(async (doc) => {
+      const img = doc.createElement('img')
+      img.setAttribute('alt', '猫')
+      doc.body.appendChild(img)
+      let reads = 0
+      let queries = 0
+      const read = img.getAttribute.bind(img)
+      const query = doc.querySelectorAll.bind(doc)
+      img.getAttribute = name => { reads++; return read(name) }
+      doc.querySelectorAll = selector => { queries++; return query(selector) }
+      await setImgFigureCaption({ scope: 'standalone' })
+      assert.strictEqual(queries, 1)
+      assert.strictEqual(reads, 2)
+      assert.strictEqual(img.closest('figure').querySelector('figcaption').textContent, '図　猫')
+    })
+  })
+
   await runDomTest('re-enabling captions starts from the restored DOM source', async () => {
     await withDocument(async (doc) => {
       const img = doc.createElement('img')

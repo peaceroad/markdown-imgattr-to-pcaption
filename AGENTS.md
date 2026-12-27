@@ -25,7 +25,7 @@ This file documents the current implementation workflow so contributors can keep
    - Defaults: `imgAltCaption: true`, `imgTitleCaption: false`, `labelLang: 'en'`, `autoLangDetection: true`.
    - Boolean flags accept boolean values only; non-boolean values are ignored.
    - If `imgTitleCaption` is enabled, `imgAltCaption` is disabled.
-2. Split markdown into lines and scan line-by-line.
+2. Split once on LF. Inspect logical lines without their CRLF terminators and keep each original ending when replacing a line. Use the first line ending for inserted separators.
 3. Skip fenced code blocks.
    - backtick fences (\`\`\`)
    - tilde fences (~~~)
@@ -33,13 +33,11 @@ This file documents the current implementation workflow so contributors can keep
 4. Treat a line as eligible only when:
    - line is a single-line image syntax, and
    - both previous/next lines are blank.
-5. On the first eligible image only, resolve generated-label metadata through `p-captions`.
+5. Check adjacent caption paragraphs before conversion. A preceding caption can seed the document language. Skip an image with a following caption. Resolve generated-label metadata once through `p-captions`.
    - With `autoLangDetection`, pass its caption text and `labelLang` as the preferred-language tie-break.
    - Without `autoLangDetection`, resolve the requested `labelLang` directly.
-6. Apply optional `labelSet` overrides to the resolved upstream metadata.
-7. Transform each eligible image via `modLine`:
-   - Case A: caption already has label (`analyzeCaptionText`) -> keep caption label as-is.
-   - Case B: no label -> prepend generated label prefix (`buildLabelPrefix`).
+6. Apply either a single `labelSet` override or the selected language entry to a copy of the generated defaults.
+7. Use `buildCaptionText` and keep existing labels. Preserve the image destination and attribute suffix. On repeat runs, check bare labels and configured prefixes too. Do not treat an already replaced line as a caption for the next image.
 8. If no line changed, return original markdown as-is.
 9. Otherwise join lines back with preserved line breaks.
 
@@ -81,7 +79,7 @@ This file documents the current implementation workflow so contributors can keep
    - `standalone`: images without significant siblings + images already inside `figure`.
    - `figure-only`: only images already inside `figure`.
 5. Process target images:
-   - Build caption result using same 3 cases as markdown transformer.
+   - Use the same `buildCaptionText` helper as the Markdown transformer.
    - Apply image attribute updates.
    - Wrap/update `<figure><figcaption>`.
    - Skip disconnected image nodes (`img.isConnected === false`).
@@ -92,7 +90,7 @@ This file documents the current implementation workflow so contributors can keep
 - Replacing behavior:
   - re-calling with `observe: true` disconnects previous observer.
   - calling with `observe: false` disconnects existing observer.
-- Uses one internal source-state cache (`sourceStateByImage`: `WeakMap`) so re-runs are stable without adding DOM attributes.
+- `sourceStateByImage` records the source value and presence of attributes the helper changes, along with the managed DOM nodes. Preserve the difference between a missing attribute and an empty one when switching modes or restoring the image.
 - Temporarily pauses the observer during helper-driven reprocessing, then reattaches it with the same configuration.
   - This prevents helper-owned attribute and child-list mutations from scheduling redundant passes.
   - Scheduled work verifies that its observer is still active before reprocessing.
@@ -101,10 +99,7 @@ This file documents the current implementation workflow so contributors can keep
   - `observeMetaContent` (frontmatter meta `content` watch toggle)
   - `observeChildList` (tree change watch toggle)
   - `observeDebounceMs` (quiet-period debounce)
-- On external `alt`/`title` mutation:
-  - syncs source cache,
-  - schedules reprocess,
-  - resets auto-language when first image changes.
+- An external `alt` or `title` change invalidates the saved value for that attribute even when a full pass is pending. Read the live value during reprocessing. Recheck the document language if the first image changed.
 - On image tree change (`childList`) and meta change:
   - may trigger full reprocess (`pendingAll`) and language cache reset.
   - for `scope: 'standalone'`, child-list sibling changes also queue affected sibling `img` nodes for reevaluation.
@@ -122,7 +117,7 @@ Keep these aligned between `index.js` and DOM helper:
 
 ## Compatibility notes
 
-- This project depends on `p7d-markdown-it-p-captions@^0.26.0`.
+- This project depends on `p7d-markdown-it-p-captions@^0.26.1`.
 - `script/caption-common.js` is the single place that talks to upstream helper APIs (`analyzeCaptionStart`, `getGeneratedLabelDefaults`, `getMarkRegStateForLanguages`).
 - `script/caption-common.js` reuses the cached upstream mark-registry states and clones generated defaults only before applying `labelSet` overrides.
 - Do not add a second local per-language cache; `p-captions` already owns that cache.
@@ -151,7 +146,8 @@ npm run test:integration
 
 Coverage currently includes:
 
-- Markdown transformer fixtures (`test/examples*.txt`)
+- Markdown transformer fixtures (`test/examples*.txt`) and exact repeat conversions with mixed endings (`test/core-special-tests.js`)
+- Source preservation and downstream rendering with one attrs plugin at a time (`test/test-attrs.js`)
 - `p7d-markdown-it-p-captions` public API and generated-caption integration (`test/dependency-integration-tests.js`)
 - DOM helper behavior
   - parity with Markdown output across caption option flows
@@ -173,7 +169,7 @@ Coverage currently includes:
 - Avoid global rescans during observe updates unless required (`pendingAll`).
 - In `index.js`, short-circuit early when markdown has no inline image markers (`![` + `](`).
 - Cache per-line blank checks in `index.js` to avoid repeated regex calls on neighbors.
-- In `index.js`, preallocate output buffer when rebuilding markdown with preserved line endings.
+- Replace eligible entries in the split line array and join it only after an edit. Test long space/tab runs before both valid and unclosed titles. The separator should be tried only at the start of a run.
 - In shared helpers, reuse `p-captions` cached mark-registry state instead of adding a second per-language cache.
 - In DOM helper, skip source-cache writes when stored values are unchanged.
 - In DOM helper hot paths, avoid duplicate `alt` / `title` source lookups for the same image.

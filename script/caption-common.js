@@ -112,25 +112,6 @@ const normalizeLabelConfig = (value) => {
   return config
 }
 
-const applyLabelConfig = (base, override) => {
-  if (!override) return
-  if (Object.prototype.hasOwnProperty.call(override, 'label')) {
-    base.label = override.label
-  }
-  if (Object.prototype.hasOwnProperty.call(override, 'joint')) {
-    base.joint = override.joint
-  }
-  if (Object.prototype.hasOwnProperty.call(override, 'space')) {
-    base.space = override.space
-  }
-}
-
-const cloneLabelConfig = (value) => ({
-  label: value.label,
-  joint: value.joint,
-  space: value.space,
-})
-
 const findGeneratedLabelLanguage = (markRegState, defaults) => {
   if (!markRegState || !defaults) return ''
   const generatedDefaultsByLang = markRegState.generatedLabelDefaultsByLang
@@ -184,31 +165,23 @@ export const resolveLabelConfig = (opt, captionText = '') => {
     return resolved.config
   }
 
-  let mapConfig = null
-  const singleConfig = normalizeLabelConfig(opt.labelSet)
-  if (!singleConfig) {
-    const resolvedLanguage = findGeneratedLabelLanguage(
-      resolved.markRegState,
-      resolved.config,
-    )
+  let override = normalizeLabelConfig(opt.labelSet)
+  if (!override) {
     const mapLanguage = opt.autoLangDetection
-      ? resolvedLanguage
+      ? findGeneratedLabelLanguage(resolved.markRegState, resolved.config)
       : opt.labelLang
-    mapConfig = normalizeLabelConfig(opt.labelSet[mapLanguage])
+    override = normalizeLabelConfig(opt.labelSet[mapLanguage])
     const ambiguousFallbackLanguage = resolved.markRegState.languages[0] || ''
     if (
-      !mapConfig &&
+      !override &&
       mapLanguage !== opt.labelLang &&
       mapLanguage === ambiguousFallbackLanguage
     ) {
-      mapConfig = normalizeLabelConfig(opt.labelSet[opt.labelLang])
+      override = normalizeLabelConfig(opt.labelSet[opt.labelLang])
     }
   }
-  if (!mapConfig && !singleConfig) return resolved.config
-
-  const config = cloneLabelConfig(resolved.config)
-  applyLabelConfig(config, mapConfig)
-  applyLabelConfig(config, singleConfig)
+  if (!override) return resolved.config
+  const config = { ...resolved.config, ...override }
 
   if (!config.label) {
     config.label = FALLBACK_LABEL_CONFIG.label
